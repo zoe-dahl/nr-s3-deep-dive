@@ -1,0 +1,1149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>New Relic → S3 Deep Dive | Ciitizen</title>
+<style>
+  :root {
+    --bg: #0b1220; --panel: #121a2b; --panel2: #182235; --line: #2a3a52;
+    --text: #e8eef8; --muted: #93a4bd; --accent: #2dd4bf; --blue: #60a5fa;
+    --amber: #fbbf24; --rose: #fb7185; --good: #34d399;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Segoe UI", "IBM Plex Sans", system-ui, sans-serif;
+    background:
+      radial-gradient(900px 420px at 0% 0%, #12353a 0%, transparent 55%),
+      radial-gradient(700px 380px at 100% 0%, #1a2744 0%, transparent 50%),
+      var(--bg);
+    color: var(--text); line-height: 1.5;
+  }
+  .page { max-width: 1180px; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+  header {
+    background: linear-gradient(145deg, #152033, #101828);
+    border: 1px solid var(--line); border-radius: 16px;
+    padding: 1.5rem 1.6rem 1.2rem; margin-bottom: 1rem;
+  }
+  .eyebrow { color: var(--accent); font-size: 0.75rem; letter-spacing: 0.1em; text-transform: uppercase; font-weight: 700; margin: 0 0 0.4rem; }
+  h1 { margin: 0 0 0.45rem; font-size: clamp(1.35rem, 2.5vw, 1.9rem); }
+  .sub { margin: 0; color: var(--muted); max-width: 52rem; }
+  .chips { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.9rem; }
+  .chip { background: #1c2940; border: 1px solid var(--line); color: var(--muted); border-radius: 999px; padding: 0.2rem 0.7rem; font-size: 0.78rem; }
+  .tabs {
+    display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0 0 0.85rem;
+    position: sticky; top: 0; z-index: 5;
+    background: rgba(11,18,32,0.94); backdrop-filter: blur(8px); padding: 0.55rem 0;
+  }
+  .tab {
+    border: 1px solid var(--line); background: var(--panel); color: var(--muted);
+    border-radius: 10px; padding: 0.5rem 0.75rem; cursor: pointer; font: inherit;
+    font-size: 0.82rem; font-weight: 600;
+  }
+  .tab:hover { color: var(--text); border-color: var(--blue); }
+  .tab.active { color: #042f2e; background: var(--accent); border-color: var(--accent); }
+  .panel { display: none; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 1.15rem 1.2rem 1.35rem; }
+  .panel.active { display: block; }
+  h2 { margin: 0 0 0.7rem; font-size: 1.15rem; }
+  h3 { margin: 1.1rem 0 0.4rem; font-size: 0.98rem; color: #dbe7f7; }
+  p { margin: 0.45rem 0; }
+  .muted { color: var(--muted); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.6rem; margin: 0.8rem 0; }
+  .stat { background: var(--panel2); border: 1px solid var(--line); border-radius: 12px; padding: 0.75rem 0.85rem; }
+  .stat .k { color: var(--muted); font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; }
+  .stat .v { font-size: 1.2rem; font-weight: 700; margin-top: 0.12rem; }
+  .stat .n { color: var(--muted); font-size: 0.76rem; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.84rem; margin: 0.55rem 0; }
+  th, td { border-bottom: 1px solid var(--line); padding: 0.45rem 0.35rem; text-align: left; vertical-align: top; }
+  th { color: var(--muted); font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.03em; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  tr.hi td { background: rgba(45,212,191,0.07); }
+  .callout { border-left: 3px solid var(--accent); background: rgba(45,212,191,0.08); padding: 0.7rem 0.85rem; border-radius: 0 10px 10px 0; margin: 0.8rem 0; }
+  .callout.warn { border-left-color: var(--amber); background: rgba(251,191,36,0.08); }
+  .callout.bad { border-left-color: var(--rose); background: rgba(251,113,133,0.08); }
+  pre.flow {
+    background: #0a101b; border: 1px solid var(--line); border-radius: 10px;
+    padding: 0.9rem 1rem; overflow-x: auto; font-size: 0.76rem;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #c9d7ea; line-height: 1.45;
+  }
+  .tag { display: inline-block; border-radius: 6px; padding: 0.06rem 0.35rem; font-size: 0.7rem; font-weight: 700; }
+  .yes { background: rgba(52,211,153,0.18); color: var(--good); }
+  .no { background: rgba(251,113,133,0.18); color: #fda4af; }
+  .maybe { background: rgba(251,191,36,0.16); color: #fcd34d; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0.85rem; }
+  @media (max-width: 860px) { .cols { grid-template-columns: 1fr; } }
+  .scroll { max-height: 520px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+  .scroll table { margin: 0; }
+  .scroll th { position: sticky; top: 0; background: #152033; z-index: 1; }
+  .tools { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.5rem 0 0.7rem; align-items: center; }
+  .tools input, .tools select {
+    background: #0f1726; border: 1px solid var(--line); color: var(--text);
+    border-radius: 8px; padding: 0.4rem 0.55rem; font: inherit; font-size: 0.85rem;
+  }
+  footer { margin-top: 1rem; text-align: center; color: var(--muted); font-size: 0.76rem; }
+  code { font-size: 0.82em; }
+  .bar { height: 7px; border-radius: 99px; background: #243247; overflow: hidden; margin-top: 0.3rem; }
+  .bar > span { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--blue)); }
+  .ev {
+    display: inline-block; margin: 0.12rem 0.2rem 0.12rem 0;
+    padding: 0.08rem 0.4rem; border-radius: 6px;
+    background: #0a101b; border: 1px solid #334563; color: #9ec5ff;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.72rem; white-space: nowrap;
+  }
+  .path { color: var(--muted); font-size: 0.78rem; margin: 0.15rem 0 0.35rem; }
+  .arrow { color: var(--accent); font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <p class="eyebrow">Ciitizen · Data Platform · Live-confirmed</p>
+    <h1>New Relic → S3 Deep Dive</h1>
+    <p class="sub">Daily volume, live K8s→NR current state (confirmed across clusters), all event tables, top tables, logs/metrics solution with hidden S3 costs, and how to bring the rest of New Relic data into S3.</p>
+    <div class="chips">
+      <span class="chip">Account 4325592</span>
+      <span class="chip">Window 2026-08-11 → 2026-08-17</span>
+      <span class="chip">134 event types · 127 with volume</span>
+      <span class="chip">Cluster audit 2026-08-18</span>
+      <span class="chip">Budget ≈ $2.5–3k/mo</span>
+    </div>
+  </header>
+
+  <div class="tabs" role="tablist">
+    <button class="tab active" data-tab="totals">1 · Daily totals</button>
+    <button class="tab" data-tab="current">2 · Current state</button>
+    <button class="tab" data-tab="flow">3 · K8s → NR flow</button>
+    <button class="tab" data-tab="alltables">4 · All tables (127+)</button>
+    <button class="tab" data-tab="tables">5 · Top tables</button>
+    <button class="tab" data-tab="solution">6 · Logs + metrics solution</button>
+    <button class="tab" data-tab="future">7 · Future · rest of NR</button>
+    <button class="tab" data-tab="compare">8 · Claude vs Codex vs Cursor</button>
+  </div>
+
+  <section id="totals" class="panel active">
+    <h2>Total data in New Relic (size &amp; records)</h2>
+    <p class="muted">Owned telemetry only. Excludes global sample <code>Public_APICall</code>. Size = <code>bytecountestimate()</code>; billed = <code>NrConsumption</code>.</p>
+    <div class="grid">
+      <div class="stat"><div class="k">Owned est. GB/day</div><div class="v">1,333</div><div class="n">9,332 GB / 7d</div></div>
+      <div class="stat"><div class="k">Billed GB/day</div><div class="v">1,182</div><div class="n">8,274 GB / 7d</div></div>
+      <div class="stat"><div class="k">Owned records/day</div><div class="v">1.08B</div><div class="n">7.57B / 7d</div></div>
+      <div class="stat"><div class="k">Tables with volume</div><div class="v">127</div><div class="n">134 discovered · 6 empty/error · +1 Public_APICall</div></div>
+    </div>
+    <h3>By environment (7-day average)</h3>
+    <table>
+      <thead><tr><th>Scope</th><th class="n">Est. GB/day</th><th class="n">Records/day</th><th class="n">Share</th><th>Clusters</th></tr></thead>
+      <tbody>
+        <tr><td><strong>dev</strong></td><td class="n">542.8</td><td class="n">344.1M</td><td class="n">40.7%</td><td>dev-blue, playground</td></tr>
+        <tr><td><strong>beta</strong></td><td class="n">261.4</td><td class="n">189.3M</td><td class="n">19.6%</td><td>beta-blue, beta-green</td></tr>
+        <tr><td><strong>prod</strong></td><td class="n">317.2</td><td class="n">218.8M</td><td class="n">23.8%</td><td>prd-blue</td></tr>
+        <tr><td>unattributed</td><td class="n">211.8</td><td class="n">328.9M</td><td class="n">15.9%</td><td>no cluster attr</td></tr>
+        <tr class="hi"><td><strong>Total owned</strong></td><td class="n"><strong>1,333.1</strong></td><td class="n"><strong>1,081M</strong></td><td class="n">100%</td><td></td></tr>
+      </tbody>
+    </table>
+    <h3>Exact daily owned totals</h3>
+    <table>
+      <thead><tr><th>Date</th><th class="n">Dev GB</th><th class="n">Beta GB</th><th class="n">Prod GB</th><th class="n">Unattr GB</th><th class="n">Owned GB</th><th class="n">Billed GB</th><th class="n">Owned records</th></tr></thead>
+      <tbody>
+        <tr><td>2026-08-11</td><td class="n">560.1</td><td class="n">260.7</td><td class="n">323.7</td><td class="n">213.9</td><td class="n">1,358.4</td><td class="n">1,209.4</td><td class="n">1,104.5M</td></tr>
+        <tr><td>2026-08-12</td><td class="n">554.0</td><td class="n">261.0</td><td class="n">329.2</td><td class="n">213.6</td><td class="n">1,357.8</td><td class="n">1,207.4</td><td class="n">1,100.5M</td></tr>
+        <tr><td>2026-08-13</td><td class="n">574.7</td><td class="n">261.5</td><td class="n">329.9</td><td class="n">213.5</td><td class="n">1,379.5</td><td class="n">1,227.6</td><td class="n">1,109.3M</td></tr>
+        <tr><td>2026-08-14</td><td class="n">561.5</td><td class="n">265.3</td><td class="n">334.1</td><td class="n">216.3</td><td class="n">1,377.3</td><td class="n">1,220.9</td><td class="n">1,110.5M</td></tr>
+        <tr><td>2026-08-15</td><td class="n">522.8</td><td class="n">261.5</td><td class="n">295.6</td><td class="n">212.2</td><td class="n">1,292.1</td><td class="n">1,138.5</td><td class="n">1,051.6M</td></tr>
+        <tr><td>2026-08-16</td><td class="n">500.7</td><td class="n">259.4</td><td class="n">293.9</td><td class="n">208.6</td><td class="n">1,262.6</td><td class="n">1,112.0</td><td class="n">1,031.9M</td></tr>
+        <tr><td>2026-08-17</td><td class="n">525.6</td><td class="n">260.2</td><td class="n">313.8</td><td class="n">204.7</td><td class="n">1,304.3</td><td class="n">1,158.7</td><td class="n">1,058.8M</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+    <section id="current" class="panel">
+    <h2>Current state: how data reaches New Relic (verified)</h2>
+    <p class="muted">
+      Review of the Codex site “Current state” tab
+      (<code>newrelic-data-archive-architecture…chatgpt.site</code>) against
+      <code>k8s-gitops</code> / <code>terraformv2</code> / app repos and live
+      <code>kubectl</code> (2026-08-18). Evidence chips use Codex’s
+      <code>code{repo}:{label} Lx–y</code> form. Tab <strong>3</strong> is the
+      architecture flow; this tab is the producer map + confirm/refute.
+    </p>
+
+    <div class="callout">
+      <strong>Verdict:</strong> Codex Current state is <strong>mostly correct</strong>.
+      Keep the producer map. Apply the refutes/partials below (Prometheus is not
+      “three endpoints everywhere”; greens lack the full NR bundle; a few evidence
+      line ranges need tightening; Falco→Sumo is overstated).
+    </div>
+
+    <h3>Confirm / refute vs Codex site</h3>
+    <div class="scroll">
+    <table>
+      <thead><tr><th>Codex claim</th><th>Verdict</th><th>Correction stored here</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>Fluent Bit → <code>Log</code> with kubearmor drop + ztunnel throttle</td>
+          <td><span class="tag yes">Confirm</span></td>
+          <td>Also note: DS <span class="tag no">absent</span> on <strong>dev-green</strong> &amp; <strong>prd-green</strong></td>
+        </tr>
+        <tr>
+          <td><code>nri-kube-events</code> / <code>nrk8s-kubelet</code> / KSM / host samples</td>
+          <td><span class="tag yes">Confirm</span></td>
+          <td>Evidence L45–47 / L135–138 / L139–154 correct</td>
+        </tr>
+        <tr>
+          <td>“Three curated Prometheus endpoints” (nginx×2 + Airflow) everywhere</td>
+          <td><span class="tag no">Refute (as written)</span></td>
+          <td><strong>Prod only.</strong> Dev/beta scrape <strong>Airflow-statsd only</strong> (file misnamed <code>nginx-only-prometheus.yaml</code>)</td>
+        </tr>
+        <tr>
+          <td>Synthetics SJM + TF monitors</td>
+          <td><span class="tag yes">Confirm</span></td>
+          <td>Live on blues; TF L136–160 OK</td>
+        </tr>
+        <tr>
+          <td>LiteLLM → <code>otlp.nr-data.net</code> → Span</td>
+          <td><span class="tag yes">Confirm</span></td>
+          <td>L82–105 OK</td>
+        </tr>
+        <tr>
+          <td>APM / Browser / Mobile paths</td>
+          <td><span class="tag yes">Confirm</span></td>
+          <td>In-process / client SDKs; not via Fluent Bit</td>
+        </tr>
+        <tr>
+          <td>CW Metric Stream Firehose <code>FailedDataOnly</code></td>
+          <td><span class="tag yes">Confirm</span></td>
+          <td>Failure backup only — not a full archive</td>
+        </tr>
+        <tr>
+          <td>GitHub / Auth0 / ARI / direct custom emitters</td>
+          <td><span class="tag yes">Confirm</span></td>
+          <td>Owned Insights/SDK paths; citations hold with small line tweaks below</td>
+        </tr>
+        <tr>
+          <td>NR platform tables have no Citizen producer</td>
+          <td><span class="tag yes">Confirm</span></td>
+          <td>Negative search OK</td>
+        </tr>
+        <tr>
+          <td>KubeArmor → security-reports S3; dropped from NR logs</td>
+          <td><span class="tag yes">Confirm</span></td>
+          <td>Partial archive outside NR landing</td>
+        </tr>
+        <tr>
+          <td>Falco → Sumo Logic / Talon; no S3</td>
+          <td><span class="tag maybe">Partial</span></td>
+          <td>Confirmed: falco → falcosidekick HTTP; Talon/Sumo <em>config</em> present but active <code>output:</code> list is commented; <strong>no S3</strong></td>
+        </tr>
+        <tr>
+          <td>EKS API/audit/authenticator logs not enabled</td>
+          <td><span class="tag yes">Confirm claim</span> · <span class="tag maybe">fix citation</span></td>
+          <td>No <code>cluster_enabled_log_types</code> in owned TF. Better cite <code>eks_full_env/eks.tf</code> module start L68–84 (not composition <code>main.tf</code>)</td>
+        </tr>
+        <tr>
+          <td>Full NR coverage on all clusters</td>
+          <td><span class="tag no">Refute (implied)</span></td>
+          <td>Codex understates greens: <strong>dev-green / prd-green</strong> = gateway only; beta-green = logging ready, other NR deploys degraded</td>
+        </tr>
+        <tr>
+          <td>Kubecost + CUR/Athena for cost (not empty NR cost tables)</td>
+          <td><span class="tag yes">Confirm</span></td>
+          <td>Keep</td>
+        </tr>
+      </tbody>
+    </table>
+    </div>
+
+    <h3>Kubernetes, metrics and synthetics</h3>
+    <div class="scroll">
+    <table>
+      <thead><tr><th>Source → collector → NRDB</th><th>Evidence</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>
+            <strong>Pod stdout / stderr</strong> · app &amp; platform containers<br>
+            <span class="arrow">→</span> <code>newrelic-logging</code> Fluent Bit (post-filter) <span class="arrow">→</span> <code>Log</code><br>
+            <span class="path">Live: DS on blues + playground + beta-green (128Mi). DROP kubearmor-relay; throttle ztunnel 3/s.
+              <span class="tag no">Absent</span> on <strong>dev-green</strong> &amp; <strong>prd-green</strong>.</span>
+          </td>
+          <td>
+            <span class="ev">codek8s-gitops:newrelic.yaml L48–74</span>
+            <span class="ev">codek8s-gitops:newrelic.yaml L75–134</span>
+          </td>
+        </tr>
+        <tr>
+          <td>
+            <strong>Kubernetes Events API</strong><br>
+            <span class="arrow">→</span> <code>nri-kube-events</code> <span class="arrow">→</span> <code>InfrastructureEvent</code>
+          </td>
+          <td><span class="ev">codek8s-gitops:newrelic.yaml L45–47</span></td>
+        </tr>
+        <tr>
+          <td>
+            <strong>kubelet + cAdvisor</strong><br>
+            <span class="arrow">→</span> <code>nrk8s-kubelet</code>
+            <span class="arrow">→</span> <code>K8sPodSample</code> · <code>K8sContainerSample</code> · <code>K8sVolumeSample</code> · <code>K8sNodeSample</code>
+          </td>
+          <td><span class="ev">codek8s-gitops:newrelic.yaml L139–154</span></td>
+        </tr>
+        <tr>
+          <td>
+            <strong>kube-state-metrics</strong><br>
+            <span class="arrow">→</span> <code>nrk8s-ksm</code>
+            <span class="arrow">→</span> cluster-state sample families (Deployment, ReplicaSet, Service, Job, HPA, PV/PVC…)
+          </td>
+          <td><span class="ev">codek8s-gitops:newrelic.yaml L135–138</span></td>
+        </tr>
+        <tr>
+          <td>
+            <strong>Kubernetes node OS</strong><br>
+            <span class="arrow">→</span> nrk8s infrastructure agent
+            <span class="arrow">→</span> <code>SystemSample</code> · <code>StorageSample</code> · <code>NetworkSample</code> · <code>ProcessSample</code> · <code>NFSSample</code> · <code>ContainerSample</code>
+          </td>
+          <td><span class="ev">codek8s-gitops:newrelic.yaml L139–154</span></td>
+        </tr>
+        <tr>
+          <td>
+            <strong>Curated Prometheus endpoints</strong><br>
+            <span class="arrow">→</span> NR Prometheus agent (auto-discovery off) <span class="arrow">→</span> <code>Metric</code> / <code>prometheusAPI</code><br>
+            <span class="path"><span class="tag maybe">Cluster-specific — Codex “three endpoints” is prod-only</span><br>
+              <strong>Prod:</strong> nginx-internal + nginx-external + airflow-statsd.<br>
+              <strong>Dev/beta:</strong> Airflow-statsd only (<code>nginx-only-prometheus.yaml</code> misnamed).</span>
+          </td>
+          <td>
+            <span class="ev">codek8s-gitops:Prometheus targets L3–63</span>
+            <span class="path">prd: …/prd-blue-usw2/nginx-airflow-prometheus.yaml<br>
+              dev/beta: …/{dev,beta}-blue-usw2/nginx-only-prometheus.yaml</span>
+          </td>
+        </tr>
+        <tr>
+          <td>
+            <strong>Private / managed synthetics</strong><br>
+            <span class="arrow">→</span> <code>synthetics-job-manager</code> + NR managed runners
+            <span class="arrow">→</span> <code>SyntheticRequest</code> · <code>SyntheticCheck</code> · <code>SyntheticsPrivateMinion</code> · <code>SyntheticsPrivateLocationStatus</code> · <code>PrivateNetworkSample</code>
+          </td>
+          <td>
+            <span class="ev">codek8s-gitops:synthetics job manager L1–30</span>
+            <span class="ev">codeterraformv2:synthetics.tf L136–160</span>
+          </td>
+        </tr>
+        <tr>
+          <td>
+            <strong>Pipeline Control Gateway</strong><br>
+            <span class="arrow">→</span> Agent Control / OpAMP <span class="arrow">→</span> gateway operational <code>Metric</code><br>
+            <span class="path">Live 2/2 on greens even when full NR bundle is absent. Payload routing not in-repo.</span>
+          </td>
+          <td><span class="ev">codek8s-gitops:Agent Control L87–105</span></td>
+        </tr>
+      </tbody>
+    </table>
+    </div>
+
+    <h3>Applications, clients, CI and AWS</h3>
+    <div class="scroll">
+    <table>
+      <thead><tr><th>Source → path → NRDB</th><th>Evidence</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>
+            <strong>LiteLLM pods</strong><br>
+            <span class="arrow">→</span> in-process OTel → <code>otlp.nr-data.net</code> <span class="arrow">→</span> <code>Span</code>
+          </td>
+          <td><span class="ev">codek8s-gitops:LiteLLM OTel L82–105</span></td>
+        </tr>
+        <tr>
+          <td>
+            <strong>Classic APM</strong> (Node / Java / Python)<br>
+            <span class="arrow">→</span> NR language agents
+            <span class="arrow">→</span> <code>Transaction</code> · <code>TransactionError</code> · <code>TransactionTrace</code> · <code>DistributedTraceSummary</code> · <code>ErrorTrace</code> · <code>SqlTrace</code> · <code>SpanEvent</code> · …
+          </td>
+          <td>
+            <span class="ev">codeapps-monorepo:patient-bff main.ts L6–13</span>
+            <span class="ev">codedp-monorepo:HAPI Dockerfile L34–45</span>
+            <span class="ev">codeai-citizen1-api:main.py L1–12</span>
+          </td>
+        </tr>
+        <tr>
+          <td>
+            <strong>End-user browsers</strong><br>
+            <span class="arrow">→</span> Browser JS agent
+            <span class="arrow">→</span> <code>AjaxRequest</code> · <code>BrowserInteraction</code> · <code>JavaScriptError</code> · <code>PageView</code> · <code>PageViewTiming</code> · <code>UserAction</code>
+            <span class="path">Six observed families (not seven).</span>
+          </td>
+          <td><span class="ev">codeapps-monorepo:browser provider L48–83</span></td>
+        </tr>
+        <tr>
+          <td>
+            <strong>Patient mobile</strong><br>
+            <span class="arrow">→</span> iOS + React Native NR SDKs
+            <span class="arrow">→</span> <code>Mobile</code> · <code>MobileCrash</code> · <code>MobileRequest</code> · <code>MobileRequestError</code> · <code>MobileSession</code>
+          </td>
+          <td>
+            <span class="ev">codemobile iOS:CHNewRelicService L14–59</span>
+            <span class="ev">codemobile React Native:App.tsx L196–239</span>
+          </td>
+        </tr>
+        <tr>
+          <td>
+            <strong>AWS CloudWatch Metric Stream</strong><br>
+            <span class="arrow">→</span> Firehose HTTP → NR; S3 backup <code>FailedDataOnly</code>
+            <span class="arrow">→</span> <code>Metric</code> / <code>metricAPI</code> (failure backup only)
+          </td>
+          <td>
+            <span class="ev">codeterraformv2:Firehose L310–329</span>
+            <span class="ev">codeterraformv2:composition L22–32</span>
+            <span class="ev">codeterraformv2:AWS archive IAM L242–277</span>
+          </td>
+        </tr>
+        <tr>
+          <td>
+            <strong>Non-K8s EC2 hosts</strong><br>
+            <span class="arrow">→</span> <code>newrelic-infra</code> via userdata
+            <span class="arrow">→</span> host samples · <span class="tag maybe">templates prove install</span> (live count not asserted)
+          </td>
+          <td>
+            <span class="ev">codeterraformv2:ClickHouse userdata L45–56</span>
+            <span class="ev">codeterraformv2:docker-host userdata L49–69</span>
+          </td>
+        </tr>
+        <tr>
+          <td>
+            <strong>GitHub workflows</strong><br>
+            <span class="arrow">→</span> owned Insights API POST
+            <span class="arrow">→</span> <code>GithubWorkflowSummary</code> · <code>GithubWorkflowJob</code>
+          </td>
+          <td><span class="ev">codeapps-monorepo:workflow telemetry L124–162</span></td>
+        </tr>
+        <tr>
+          <td>
+            <strong>Auth0 post-login</strong><br>
+            <span class="arrow">→</span> owned TF action → Insights POST
+            <span class="arrow">→</span> <code>Auth0Action</code> (not a passive NR integration)
+          </td>
+          <td><span class="ev">codeterraformv2:Auth0 post-login L218–319</span></td>
+        </tr>
+        <tr>
+          <td>
+            <strong>ARI typed emitters</strong> (<code>Ari*</code>, <code>Provisioning*</code>, …)<br>
+            <span class="arrow">→</span> pino log + <code>recordCustomEvent</code> fan-out
+            <span class="arrow">→</span> <code>Log</code> + typed custom event
+          </td>
+          <td>
+            <span class="ev">codenon-prod-ari-server:nr-emitter L82–111</span>
+            <span class="ev">codenon-prod-ari-server:tools phase L113–125</span>
+            <span class="ev">codenon-prod-ari-server:tools latency L107–120</span>
+          </td>
+        </tr>
+        <tr>
+          <td>
+            <strong>Direct-only owned emitters</strong><br>
+            <span class="arrow">→</span> NR SDK / Insights POST
+            <span class="arrow">→</span> <code>Memory*</code> · <code>AgentStartupPhase</code> · <code>AnthropicSpend</code> · <code>CodeReviewAgentSAExpiry</code> · <code>AirflowDagHealth</code> · <code>RecordingEvent</code>
+          </td>
+          <td>
+            <span class="ev">codenon-prod-ari-server:memory helper L194–204</span>
+            <span class="ev">codenon-prod-ari-server:startup timing L51–77</span>
+            <span class="ev">codeutility-scripts:AnthropicSpend L121–145</span>
+            <span class="ev">codeagentx:SA expiry L181–210</span>
+            <span class="ev">codecitizen-warehouse:DAG health L161–174</span>
+            <span class="ev">codemobile:RecordingEvent L7–14</span>
+          </td>
+        </tr>
+        <tr>
+          <td>
+            <strong>New Relic platform state</strong><br>
+            <span class="arrow">→</span> created inside NR (no Citizen producer)
+            <span class="arrow">→</span> <code>NrUsage*</code> · <code>NrAi*</code> · <code>NrAuditEvent</code> · <code>Integration*</code> · <code>Entity*</code>
+          </td>
+          <td><span class="ev">absence · negative search: no Citizen producer</span></td>
+        </tr>
+      </tbody>
+    </table>
+    </div>
+
+    <h3>Security, filtered, and outside-New-Relic paths</h3>
+    <div class="scroll">
+    <table>
+      <thead><tr><th>Source → path → outcome</th><th>Evidence</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>
+            <strong>KubeArmor relay</strong><br>
+            <span class="arrow">→</span> 15-min collector (ari-server ns); relay stdout excluded from NR
+            <span class="arrow">→</span> security-reports S3 (outside NR landing)
+          </td>
+          <td>
+            <span class="ev">codek8s-gitops:KubeArmor filter L75–113</span>
+            <span class="ev">codek8s-gitops:KubeArmor collector L64–89</span>
+          </td>
+        </tr>
+        <tr>
+          <td>
+            <strong>Falco detections</strong><br>
+            <span class="arrow">→</span> falco <code>http_output</code> → falcosidekick
+            <span class="arrow">→</span> Talon/Sumo config present; active output list commented · <span class="tag no">no S3 archive</span>
+          </td>
+          <td>
+            <span class="ev">codek8s-gitops:Falco outputs L62–77</span>
+            <span class="ev">codek8s-gitops:Falco outputs L148–152</span>
+          </td>
+        </tr>
+        <tr>
+          <td>
+            <strong>ztunnel “no healthy upstream”</strong><br>
+            <span class="arrow">→</span> Fluent Bit throttle 3/sec
+            <span class="arrow">→</span> sampled <code>Log</code> only (~1% kept)
+          </td>
+          <td><span class="ev">codek8s-gitops:ztunnel throttle L115–134</span></td>
+        </tr>
+        <tr>
+          <td>
+            <strong>Other Prom endpoints</strong><br>
+            <span class="arrow">→</span> not scraped (auto-discovery off) <span class="arrow">→</span> no NR table
+          </td>
+          <td><span class="ev">codek8s-gitops:Prometheus targets L3–63</span></td>
+        </tr>
+        <tr>
+          <td>
+            <strong>EKS API / audit / authenticator logs</strong><br>
+            <span class="arrow">→</span> not enabled in owned TF <span class="arrow">→</span> no CW/archive stream
+          </td>
+          <td>
+            <span class="ev">codeterraformv2:eks_full_env/eks.tf L68–84</span>
+            <span class="ev">absence · no cluster_enabled_log_types</span>
+          </td>
+        </tr>
+        <tr>
+          <td>
+            <strong>K8s / cloud cost</strong><br>
+            <span class="arrow">→</span> Kubecost + CUR/Athena
+            <span class="arrow">→</span> existing cost S3/Athena · do <strong>not</strong> poll empty NR cost tables
+          </td>
+          <td>
+            <span class="ev">codek8s-gitops:Kubecost Athena L70–88</span>
+            <span class="ev">codeterraformv2:CUR S3 path L29–39</span>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    </div>
+
+    <h3>Live NR component matrix (kubectl 2026-08-18)</h3>
+    <div class="scroll">
+    <table>
+      <thead><tr><th>Cluster</th><th>Logging DS</th><th>nrk8s-kubelet</th><th>kube-events / KSM</th><th>Prom agent</th><th>Synthetics SJM</th><th>Pipeline gateway</th></tr></thead>
+      <tbody>
+        <tr><td>dev-blue</td><td>68/68</td><td>68/68</td><td>1/1</td><td>1/1 · Airflow only</td><td>1/1</td><td>2/2</td></tr>
+        <tr><td>dev-playground</td><td>88/88</td><td>present</td><td>present</td><td>present</td><td>—</td><td>—</td></tr>
+        <tr><td>beta-blue</td><td>50/50</td><td>50/50</td><td>1/1</td><td>1/1 · Airflow only</td><td>1/1</td><td>2/2</td></tr>
+        <tr><td>prd-blue</td><td>88/88</td><td>88/88</td><td>1/1</td><td>1/1 · nginx×2 + Airflow</td><td>1/1</td><td>2/2</td></tr>
+        <tr><td>beta-green</td><td>2/2</td><td>2/2</td><td><span class="tag maybe">degraded</span></td><td><span class="tag maybe">degraded</span></td><td><span class="tag maybe">degraded</span></td><td>deployed (agent-control)</td></tr>
+        <tr><td>dev-green</td><td><span class="tag no">absent</span></td><td><span class="tag no">absent</span></td><td><span class="tag no">absent</span></td><td><span class="tag no">absent</span></td><td><span class="tag no">absent</span></td><td>2/2 only</td></tr>
+        <tr><td>prd-green</td><td><span class="tag no">absent</span></td><td><span class="tag no">absent</span></td><td><span class="tag no">absent</span></td><td><span class="tag no">absent</span></td><td><span class="tag no">absent</span></td><td>2/2 only</td></tr>
+      </tbody>
+    </table>
+    </div>
+
+    <div class="callout warn">
+      <strong>Archive implication:</strong> Codex map + corrections above are the source of truth for “what feeds NR today.”
+      Completeness still requires source-side clone (pre-filter logs + dedicated scrape) because filtered / not-scraped / green-missing data never lands in NRDB.
+      See tab <strong>3 · K8s → NR flow</strong> for the architecture diagram.
+    </div>
+  </section>
+
+  <section id="flow" class="panel">
+    <h2>K8s → New Relic flow (architecture)</h2>
+    <p class="muted">
+      Companion to tab <strong>2 · Current state</strong>. This tab is the end-to-end picture
+      (what ships, what is filtered, what never enters NR). Producer evidence lives in tab 2.
+    </p>
+
+    <div class="callout">
+      <strong>Confirmed paths into NRDB:</strong> Fluent Bit logs (post-filter) · nrk8s samples · curated Prometheus remote-write ·
+      synthetics · LiteLLM OTLP · language/browser/mobile agents · Firehose AWS metrics · owned Insights customs.
+      <strong>Not in NR / incomplete:</strong> pre-filter drops · unscraped Prom · KubeArmor full stream (S3 security-reports) ·
+      Falco (no S3) · EKS control-plane logs · green clusters without full bundle · Firehose failures-only S3 backup.
+    </div>
+
+    <pre class="flow">┌──────────────────────────────────────────────────────────────────────────┐
+│  CLUSTER (blue / playground; greens incomplete)                          │
+│                                                                          │
+│  Pod logs ──► newrelic-logging Fluent Bit (128Mi)                        │
+│                 │  filters: exclude pods · DROP kubearmor-relay           │
+│                 │           SAMPLE ztunnel “no healthy upstream” @ 3/s   │
+│                 └──────────► New Relic Logging API ──► Log               │
+│                                                                          │
+│  K8s API / kubelet / KSM ──► nrk8s / nri-kube-events                     │
+│                 └──────────► K8s*Sample · InfrastructureEvent · host     │
+│                                                                          │
+│  Prometheus agent (auto-discovery OFF)                                   │
+│    prod: nginx-int + nginx-ext + airflow-statsd                          │
+│    dev/beta: airflow-statsd only                                         │
+│                 └──────────► Metric / prometheusAPI                      │
+│                                                                          │
+│  synthetics-job-manager ──► Synthetic*                                   │
+│  Agent Control gateway ──► operational Metric (also on greens)           │
+└──────────────────────────────────────────────────────────────────────────┘
+
+Apps / clients / AWS (bypass cluster shipper)
+  LiteLLM OTel ──────────────► otlp.nr-data.net ──► Span
+  APM language agents ───────► Transaction / Span / …
+  Browser + Mobile SDKs ─────► public internet ──► Browser* / Mobile*
+  CW Metric Stream ──► Firehose HTTP ──► Metric
+                         └── S3 backup = FailedDataOnly (NOT full archive)
+  Auth0 / GitHub / ARI / customs ──► Insights API / recordCustomEvent
+
+Outside NR landing (do not treat as NR archive)
+  KubeArmor collector ──► {env}-ciitizen-security-reports (15m)
+  Falco ──► falcosidekick (Talon/Sumo config; no S3 writer in repo)
+  EKS API/audit/authenticator ──► not enabled in owned TF
+  Cost ──► Kubecost + CUR/Athena (ignore empty NR CloudCost* tables)
+
+Prepared but not primary writers yet
+  IRSA write-only → s3://{env}-ciitizen-data-eng-etl/datalake/raw/newrelic/_landing/
+  Trino catalog s3_data_eng_etl + Superset already front that bucket</pre>
+
+    <div class="callout bad">
+      <strong>Completeness gap:</strong> anything dropped before Fluent Bit’s NR output, never scraped,
+      only on greens without the NR bundle, or never dual-exported, <em>cannot</em> be recovered from New Relic later.
+    </div>
+
+    <h3>What belongs in which tab</h3>
+    <table>
+      <thead><tr><th>Content</th><th>Tab</th></tr></thead>
+      <tbody>
+        <tr><td>Producer map, code evidence, confirm/refute, live matrix</td><td><strong>2 · Current state</strong></td></tr>
+        <tr><td>Architecture flow diagram, completeness gap, landing-zone prep</td><td><strong>3 · K8s → NR flow</strong></td></tr>
+        <tr><td>Daily GB / records</td><td>1 · Daily totals</td></tr>
+        <tr><td>Archive design &amp; cost</td><td>6 · Logs + metrics solution</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+<section id="alltables" class="panel">
+    <h2>All New Relic event tables</h2>
+    <p class="muted">Discovered via <code>SHOW EVENT TYPES</code> over the analysis window: <strong>134</strong> types.
+    <strong>127</strong> have measurable owned volume. <strong>6</strong> owned tables are empty or query-error.
+    <strong>1</strong> global sample (<code>Public_APICall</code>) excluded from owned totals.</p>
+    <div class="grid">
+      <div class="stat"><div class="k">With volume</div><div class="v">127</div></div>
+      <div class="stat"><div class="k">Empty / error</div><div class="v">6</div></div>
+      <div class="stat"><div class="k">Global sample</div><div class="v">1</div></div>
+      <div class="stat"><div class="k">Total discovered</div><div class="v">134</div></div>
+    </div>
+    <div class="tools">
+      <input id="tblFilter" type="search" placeholder="Filter table name…" style="min-width:220px" />
+      <select id="tblScope">
+        <option value="all">All scopes</option>
+        <option value="account">Account only</option>
+        <option value="error">Errors only</option>
+        <option value="global sample">Global sample</option>
+        <option value="nonzero">Non-zero volume only (127)</option>
+      </select>
+      <span class="muted" id="tblCount"></span>
+    </div>
+    <div class="scroll">
+      <table id="allTbl">
+        <thead>
+          <tr><th>Table</th><th>Scope</th><th class="n">GB/day</th><th class="n">Records/day</th><th class="n">GB 7d</th><th class="n">Records 7d</th><th>Notes</th></tr>
+        </thead>
+        <tbody>
+          <tr class='hi'><td><code>Log</code></td><td>account</td><td class='n'>601.350</td><td class='n'>465.60M</td><td class='n'>4,209.45</td><td class='n'>3,259.18M</td><td class='muted'></td></tr>
+<tr class='hi'><td><code>Public_APICall</code></td><td>global sample</td><td class='n'>362.223</td><td class='n'>2,181.19M</td><td class='n'>2,535.56</td><td class='n'>15,268.31M</td><td class='muted'></td></tr>
+<tr class='hi'><td><code>Metric</code></td><td>account</td><td class='n'>197.887</td><td class='n'>312.77M</td><td class='n'>1,385.21</td><td class='n'>2,189.42M</td><td class='muted'></td></tr>
+<tr class='hi'><td><code>K8sContainerSample</code></td><td>account</td><td class='n'>119.059</td><td class='n'>48.82M</td><td class='n'>833.42</td><td class='n'>341.75M</td><td class='muted'></td></tr>
+<tr class='hi'><td><code>K8sVolumeSample</code></td><td>account</td><td class='n'>93.333</td><td class='n'>70.10M</td><td class='n'>653.33</td><td class='n'>490.69M</td><td class='muted'></td></tr>
+<tr class='hi'><td><code>InternalK8sCompositeSample</code></td><td>account</td><td class='n'>76.501</td><td class='n'>15.93M</td><td class='n'>535.50</td><td class='n'>111.54M</td><td class='muted'></td></tr>
+<tr class='hi'><td><code>K8sReplicasetSample</code></td><td>account</td><td class='n'>68.296</td><td class='n'>59.46M</td><td class='n'>478.07</td><td class='n'>416.25M</td><td class='muted'></td></tr>
+<tr class='hi'><td><code>K8sPodSample</code></td><td>account</td><td class='n'>54.701</td><td class='n'>32.23M</td><td class='n'>382.91</td><td class='n'>225.64M</td><td class='muted'></td></tr>
+<tr class='hi'><td><code>Span</code></td><td>account</td><td class='n'>25.785</td><td class='n'>21.78M</td><td class='n'>180.50</td><td class='n'>152.48M</td><td class='muted'></td></tr>
+<tr class='hi'><td><code>StorageSample</code></td><td>account</td><td class='n'>15.984</td><td class='n'>94,741</td><td class='n'>111.89</td><td class='n'>663,188</td><td class='muted'></td></tr>
+<tr class='hi'><td><code>InfrastructureEvent</code></td><td>account</td><td class='n'>12.412</td><td class='n'>2.79M</td><td class='n'>86.88</td><td class='n'>19.54M</td><td class='muted'></td></tr>
+<tr class='hi'><td><code>Transaction</code></td><td>account</td><td class='n'>11.280</td><td class='n'>11.79M</td><td class='n'>78.96</td><td class='n'>82.55M</td><td class='muted'></td></tr>
+<tr class='hi'><td><code>K8sDeploymentSample</code></td><td>account</td><td class='n'>10.911</td><td class='n'>10.29M</td><td class='n'>76.38</td><td class='n'>72.02M</td><td class='muted'></td></tr>
+<tr class=''><td><code>K8sNodeSample</code></td><td>account</td><td class='n'>8.608</td><td class='n'>1.75M</td><td class='n'>60.25</td><td class='n'>12.25M</td><td class='muted'></td></tr>
+<tr class=''><td><code>SystemSample</code></td><td>account</td><td class='n'>7.982</td><td class='n'>7,839</td><td class='n'>55.88</td><td class='n'>54,874</td><td class='muted'></td></tr>
+<tr class=''><td><code>NetworkSample</code></td><td>account</td><td class='n'>5.792</td><td class='n'>7,983</td><td class='n'>40.55</td><td class='n'>55,882</td><td class='muted'></td></tr>
+<tr class=''><td><code>DistributedTraceSummary</code></td><td>account</td><td class='n'>5.258</td><td class='n'>4.75M</td><td class='n'>36.80</td><td class='n'>33.23M</td><td class='muted'></td></tr>
+<tr class=''><td><code>NFSSample</code></td><td>account</td><td class='n'>4.604</td><td class='n'>4.14M</td><td class='n'>32.23</td><td class='n'>28.95M</td><td class='muted'></td></tr>
+<tr class=''><td><code>NrAiSignal</code></td><td>account</td><td class='n'>2.038</td><td class='n'>5.15M</td><td class='n'>14.26</td><td class='n'>36.05M</td><td class='muted'></td></tr>
+<tr class=''><td><code>NrComputeUsage</code></td><td>account</td><td class='n'>1.783</td><td class='n'>3.12M</td><td class='n'>12.48</td><td class='n'>21.85M</td><td class='muted'></td></tr>
+<tr class=''><td><code>K8sClusterSample</code></td><td>account</td><td class='n'>1.602</td><td class='n'>1.76M</td><td class='n'>11.22</td><td class='n'>12.32M</td><td class='muted'></td></tr>
+<tr class=''><td><code>K8sServiceSample</code></td><td>account</td><td class='n'>1.511</td><td class='n'>2.06M</td><td class='n'>10.58</td><td class='n'>14.41M</td><td class='muted'></td></tr>
+<tr class=''><td><code>ProcessSample</code></td><td>account</td><td class='n'>1.227</td><td class='n'>9,531</td><td class='n'>8.59</td><td class='n'>66,717</td><td class='muted'></td></tr>
+<tr class=''><td><code>K8sEndpointSample</code></td><td>account</td><td class='n'>0.792</td><td class='n'>1.27M</td><td class='n'>5.54</td><td class='n'>8.90M</td><td class='muted'></td></tr>
+<tr class=''><td><code>K8sNamespaceSample</code></td><td>account</td><td class='n'>0.742</td><td class='n'>1.22M</td><td class='n'>5.20</td><td class='n'>8.56M</td><td class='muted'></td></tr>
+<tr class=''><td><code>K8sJobSample</code></td><td>account</td><td class='n'>0.581</td><td class='n'>647,210</td><td class='n'>4.07</td><td class='n'>4.53M</td><td class='muted'></td></tr>
+<tr class=''><td><code>K8sHpaSample</code></td><td>account</td><td class='n'>0.463</td><td class='n'>479,779</td><td class='n'>3.24</td><td class='n'>3.36M</td><td class='muted'></td></tr>
+<tr class=''><td><code>SyntheticRequest</code></td><td>account</td><td class='n'>0.343</td><td class='n'>202,461</td><td class='n'>2.40</td><td class='n'>1.42M</td><td class='muted'></td></tr>
+<tr class=''><td><code>EntityAudits</code></td><td>account</td><td class='n'>0.314</td><td class='n'>475,928</td><td class='n'>2.20</td><td class='n'>3.33M</td><td class='muted'></td></tr>
+<tr class=''><td><code>K8sPersistentVolumeSample</code></td><td>account</td><td class='n'>0.272</td><td class='n'>261,112</td><td class='n'>1.91</td><td class='n'>1.83M</td><td class='muted'></td></tr>
+<tr class=''><td><code>K8sPersistentVolumeClaimSample</code></td><td>account</td><td class='n'>0.239</td><td class='n'>269,854</td><td class='n'>1.67</td><td class='n'>1.89M</td><td class='muted'></td></tr>
+<tr class=''><td><code>PrivateNetworkSample</code></td><td>account</td><td class='n'>0.202</td><td class='n'>197,466</td><td class='n'>1.41</td><td class='n'>1.38M</td><td class='muted'></td></tr>
+<tr class=''><td><code>K8sDaemonsetSample</code></td><td>account</td><td class='n'>0.163</td><td class='n'>182,369</td><td class='n'>1.14</td><td class='n'>1.28M</td><td class='muted'></td></tr>
+<tr class=''><td><code>K8sStatefulsetSample</code></td><td>account</td><td class='n'>0.141</td><td class='n'>166,149</td><td class='n'>0.99</td><td class='n'>1.16M</td><td class='muted'></td></tr>
+<tr class=''><td><code>K8sCronjobSample</code></td><td>account</td><td class='n'>0.133</td><td class='n'>159,426</td><td class='n'>0.93</td><td class='n'>1.12M</td><td class='muted'></td></tr>
+<tr class=''><td><code>Entity</code></td><td>account</td><td class='n'>0.113</td><td class='n'>105,470</td><td class='n'>0.79</td><td class='n'>738,293</td><td class='muted'></td></tr>
+<tr class=''><td><code>AjaxRequest</code></td><td>account</td><td class='n'>0.101</td><td class='n'>75,843</td><td class='n'>0.71</td><td class='n'>530,900</td><td class='muted'></td></tr>
+<tr class=''><td><code>ContainerSample</code></td><td>account</td><td class='n'>0.091</td><td class='n'>34,557</td><td class='n'>0.64</td><td class='n'>241,899</td><td class='muted'></td></tr>
+<tr class=''><td><code>AriBootCapacity</code></td><td>account</td><td class='n'>0.064</td><td class='n'>95,595</td><td class='n'>0.44</td><td class='n'>669,168</td><td class='muted'></td></tr>
+<tr class=''><td><code>SyntheticCheck</code></td><td>account</td><td class='n'>0.058</td><td class='n'>41,585</td><td class='n'>0.40</td><td class='n'>291,095</td><td class='muted'></td></tr>
+<tr class=''><td><code>UserAction</code></td><td>account</td><td class='n'>0.042</td><td class='n'>46,306</td><td class='n'>0.30</td><td class='n'>324,142</td><td class='muted'></td></tr>
+<tr class=''><td><code>IntegrationProviderReport</code></td><td>account</td><td class='n'>0.040</td><td class='n'>108,967</td><td class='n'>0.28</td><td class='n'>762,767</td><td class='muted'></td></tr>
+<tr class=''><td><code>TransactionError</code></td><td>account</td><td class='n'>0.037</td><td class='n'>33,747</td><td class='n'>0.26</td><td class='n'>236,230</td><td class='muted'></td></tr>
+<tr class=''><td><code>BrowserInteraction</code></td><td>account</td><td class='n'>0.034</td><td class='n'>12,989</td><td class='n'>0.24</td><td class='n'>90,921</td><td class='muted'></td></tr>
+<tr class=''><td><code>ApplicationAgentContext</code></td><td>account</td><td class='n'>0.034</td><td class='n'>41,298</td><td class='n'>0.24</td><td class='n'>289,086</td><td class='muted'></td></tr>
+<tr class=''><td><code>IntegrationError</code></td><td>account</td><td class='n'>0.028</td><td class='n'>96,651</td><td class='n'>0.20</td><td class='n'>676,554</td><td class='muted'></td></tr>
+<tr class=''><td><code>SyntheticsPrivateMinion</code></td><td>account</td><td class='n'>0.024</td><td class='n'>11,221</td><td class='n'>0.17</td><td class='n'>78,544</td><td class='muted'></td></tr>
+<tr class=''><td><code>EntityRelationship</code></td><td>account</td><td class='n'>0.020</td><td class='n'>65,175</td><td class='n'>0.14</td><td class='n'>456,223</td><td class='muted'></td></tr>
+<tr class=''><td><code>AgentStartupPhase</code></td><td>account</td><td class='n'>0.019</td><td class='n'>33,698</td><td class='n'>0.14</td><td class='n'>235,884</td><td class='muted'></td></tr>
+<tr class=''><td><code>MobileRequest</code></td><td>account</td><td class='n'>0.014</td><td class='n'>9,644</td><td class='n'>0.10</td><td class='n'>67,510</td><td class='muted'></td></tr>
+<tr class=''><td><code>AriDbPool</code></td><td>account</td><td class='n'>0.014</td><td class='n'>25,913</td><td class='n'>0.10</td><td class='n'>181,388</td><td class='muted'></td></tr>
+<tr class=''><td><code>TransactionTrace</code></td><td>account</td><td class='n'>0.013</td><td class='n'>34,607</td><td class='n'>0.09</td><td class='n'>242,250</td><td class='muted'></td></tr>
+<tr class=''><td><code>CsecEntitySupport</code></td><td>account</td><td class='n'>0.012</td><td class='n'>41,298</td><td class='n'>0.09</td><td class='n'>289,087</td><td class='muted'></td></tr>
+<tr class=''><td><code>ErrorTrace</code></td><td>account</td><td class='n'>0.012</td><td class='n'>8,865</td><td class='n'>0.09</td><td class='n'>62,054</td><td class='muted'></td></tr>
+<tr class=''><td><code>NrDailyUsage</code></td><td>account</td><td class='n'>0.011</td><td class='n'>8,687</td><td class='n'>0.08</td><td class='n'>60,806</td><td class='muted'></td></tr>
+<tr class=''><td><code>PageViewTiming</code></td><td>account</td><td class='n'>0.010</td><td class='n'>12,144</td><td class='n'>0.07</td><td class='n'>85,006</td><td class='muted'></td></tr>
+<tr class=''><td><code>AriToolsPhase</code></td><td>account</td><td class='n'>0.010</td><td class='n'>16,876</td><td class='n'>0.07</td><td class='n'>118,131</td><td class='muted'></td></tr>
+<tr class=''><td><code>AriLLMUsage</code></td><td>account</td><td class='n'>0.009</td><td class='n'>12,137</td><td class='n'>0.06</td><td class='n'>84,959</td><td class='muted'></td></tr>
+<tr class=''><td><code>AriAgentUserMapping</code></td><td>account</td><td class='n'>0.006</td><td class='n'>26,196</td><td class='n'>0.04</td><td class='n'>183,375</td><td class='muted'></td></tr>
+<tr class=''><td><code>AriToolsLatency</code></td><td>account</td><td class='n'>0.005</td><td class='n'>8,427</td><td class='n'>0.03</td><td class='n'>58,986</td><td class='muted'></td></tr>
+<tr class=''><td><code>NrAiIncident</code></td><td>account</td><td class='n'>0.004</td><td class='n'>1,672</td><td class='n'>0.03</td><td class='n'>11,703</td><td class='muted'></td></tr>
+<tr class=''><td><code>NrdbQuery</code></td><td>account</td><td class='n'>0.004</td><td class='n'>5,055</td><td class='n'>0.03</td><td class='n'>35,388</td><td class='muted'></td></tr>
+<tr class=''><td><code>AriFleetBootCapacity</code></td><td>account</td><td class='n'>0.004</td><td class='n'>5,767</td><td class='n'>0.03</td><td class='n'>40,366</td><td class='muted'></td></tr>
+<tr class=''><td><code>NrIntegrationError</code></td><td>account</td><td class='n'>0.004</td><td class='n'>8,975</td><td class='n'>0.03</td><td class='n'>62,822</td><td class='muted'></td></tr>
+<tr class=''><td><code>AriReplyPhase</code></td><td>account</td><td class='n'>0.003</td><td class='n'>4,875</td><td class='n'>0.02</td><td class='n'>34,127</td><td class='muted'></td></tr>
+<tr class=''><td><code>PageView</code></td><td>account</td><td class='n'>0.002</td><td class='n'>2,301</td><td class='n'>0.02</td><td class='n'>16,106</td><td class='muted'></td></tr>
+<tr class=''><td><code>NrAiIssue</code></td><td>account</td><td class='n'>0.002</td><td class='n'>1,913</td><td class='n'>0.01</td><td class='n'>13,394</td><td class='muted'></td></tr>
+<tr class=''><td><code>SqlTrace</code></td><td>account</td><td class='n'>0.002</td><td class='n'>1,224</td><td class='n'>0.01</td><td class='n'>8,565</td><td class='muted'></td></tr>
+<tr class=''><td><code>Mobile</code></td><td>account</td><td class='n'>0.001</td><td class='n'>1,458</td><td class='n'>0.01</td><td class='n'>10,203</td><td class='muted'></td></tr>
+<tr class=''><td><code>AriReplyLatency</code></td><td>account</td><td class='n'>0.001</td><td class='n'>2,199</td><td class='n'>0.01</td><td class='n'>15,392</td><td class='muted'></td></tr>
+<tr class=''><td><code>IntegrationDataFreshnessReport</code></td><td>account</td><td class='n'>0.001</td><td class='n'>6,057</td><td class='n'>0.01</td><td class='n'>42,402</td><td class='muted'></td></tr>
+<tr class=''><td><code>NrConsumption</code></td><td>account</td><td class='n'>0.001</td><td class='n'>1,162</td><td class='n'>0.01</td><td class='n'>8,131</td><td class='muted'></td></tr>
+<tr class=''><td><code>ProvisioningPhase</code></td><td>account</td><td class='n'>0.001</td><td class='n'>1,043</td><td class='n'>0.00</td><td class='n'>7,300</td><td class='muted'></td></tr>
+<tr class=''><td><code>SyntheticsPrivateLocationStatus</code></td><td>account</td><td class='n'>0.001</td><td class='n'>3,713</td><td class='n'>0.00</td><td class='n'>25,992</td><td class='muted'></td></tr>
+<tr class=''><td><code>NrCustomerMTDConsumption</code></td><td>account</td><td class='n'>0.000</td><td class='n'>624.000</td><td class='n'>0.00</td><td class='n'>4,368</td><td class='muted'></td></tr>
+<tr class=''><td><code>NrAuditEvent</code></td><td>account</td><td class='n'>0.000</td><td class='n'>634.100</td><td class='n'>0.00</td><td class='n'>4,439</td><td class='muted'></td></tr>
+<tr class=''><td><code>SpanEvent</code></td><td>account</td><td class='n'>0.000</td><td class='n'>92.300</td><td class='n'>0.00</td><td class='n'>646.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>GithubWorkflowJob</code></td><td>account</td><td class='n'>0.000</td><td class='n'>515.400</td><td class='n'>0.00</td><td class='n'>3,608</td><td class='muted'></td></tr>
+<tr class=''><td><code>NrAiNotification</code></td><td>account</td><td class='n'>0.000</td><td class='n'>372.400</td><td class='n'>0.00</td><td class='n'>2,607</td><td class='muted'></td></tr>
+<tr class=''><td><code>Auth0Action</code></td><td>account</td><td class='n'>0.000</td><td class='n'>660.900</td><td class='n'>0.00</td><td class='n'>4,626</td><td class='muted'></td></tr>
+<tr class=''><td><code>ProvisioningEvent</code></td><td>account</td><td class='n'>0.000</td><td class='n'>260.700</td><td class='n'>0.00</td><td class='n'>1,825</td><td class='muted'></td></tr>
+<tr class=''><td><code>NrUsage</code></td><td>account</td><td class='n'>0.000</td><td class='n'>193.000</td><td class='n'>0.00</td><td class='n'>1,351</td><td class='muted'></td></tr>
+<tr class=''><td><code>AgentUpdate</code></td><td>account</td><td class='n'>0.000</td><td class='n'>277.400</td><td class='n'>0.00</td><td class='n'>1,942</td><td class='muted'></td></tr>
+<tr class=''><td><code>NrMTDConsumption</code></td><td>account</td><td class='n'>0.000</td><td class='n'>192.000</td><td class='n'>0.00</td><td class='n'>1,344</td><td class='muted'></td></tr>
+<tr class=''><td><code>MobileSession</code></td><td>account</td><td class='n'>0.000</td><td class='n'>91.400</td><td class='n'>0.00</td><td class='n'>640.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>MobileRequestError</code></td><td>account</td><td class='n'>0.000</td><td class='n'>47.000</td><td class='n'>0.00</td><td class='n'>329.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>GithubWorkflowSummary</code></td><td>account</td><td class='n'>0.000</td><td class='n'>138.100</td><td class='n'>0.00</td><td class='n'>967.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>auth_authenticateUserV2_started</code></td><td>account</td><td class='n'>0.000</td><td class='n'>28.300</td><td class='n'>0.00</td><td class='n'>198.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>auth_login_complete</code></td><td>account</td><td class='n'>0.000</td><td class='n'>26.900</td><td class='n'>0.00</td><td class='n'>188.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>auth_authenticateUserV2_success</code></td><td>account</td><td class='n'>0.000</td><td class='n'>27.100</td><td class='n'>0.00</td><td class='n'>190.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>auth_getUserV2_started</code></td><td>account</td><td class='n'>0.000</td><td class='n'>27.100</td><td class='n'>0.00</td><td class='n'>190.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>AwsHealthNotification</code></td><td>account</td><td class='n'>0.000</td><td class='n'>14.100</td><td class='n'>0.00</td><td class='n'>99.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>auth_getUserV2_success</code></td><td>account</td><td class='n'>0.000</td><td class='n'>26.900</td><td class='n'>0.00</td><td class='n'>188.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>FinanceSample</code></td><td>account</td><td class='n'>0.000</td><td class='n'>24.000</td><td class='n'>0.00</td><td class='n'>168.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>JavaScriptError</code></td><td>account</td><td class='n'>0.000</td><td class='n'>12.600</td><td class='n'>0.00</td><td class='n'>88.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>auth_doLogin_started</code></td><td>account</td><td class='n'>0.000</td><td class='n'>14.900</td><td class='n'>0.00</td><td class='n'>104.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>KubeArmorLlmClassifier</code></td><td>account</td><td class='n'>0.000</td><td class='n'>15.400</td><td class='n'>0.00</td><td class='n'>108.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>HealthCheckSample</code></td><td>account</td><td class='n'>0.000</td><td class='n'>11.400</td><td class='n'>0.00</td><td class='n'>80.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>CodeReviewAgentSAExpiry</code></td><td>account</td><td class='n'>0.000</td><td class='n'>24.000</td><td class='n'>0.00</td><td class='n'>168.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>MobileCrash</code></td><td>account</td><td class='n'>0.000</td><td class='n'>2.100</td><td class='n'>0.00</td><td class='n'>15.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>AnthropicSpend</code></td><td>account</td><td class='n'>0.000</td><td class='n'>23.900</td><td class='n'>0.00</td><td class='n'>167.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>checkEmail_success</code></td><td>account</td><td class='n'>0.000</td><td class='n'>4.400</td><td class='n'>0.00</td><td class='n'>31.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>auth_credentials_stored</code></td><td>account</td><td class='n'>0.000</td><td class='n'>2.700</td><td class='n'>0.00</td><td class='n'>19.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>auth_google_started</code></td><td>account</td><td class='n'>0.000</td><td class='n'>2.300</td><td class='n'>0.00</td><td class='n'>16.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>auth_google_success</code></td><td>account</td><td class='n'>0.000</td><td class='n'>2.100</td><td class='n'>0.00</td><td class='n'>15.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>MemoryCapture</code></td><td>account</td><td class='n'>0.000</td><td class='n'>3.600</td><td class='n'>0.00</td><td class='n'>25.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>auth_apple_started</code></td><td>account</td><td class='n'>0.000</td><td class='n'>1.100</td><td class='n'>0.00</td><td class='n'>8.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>auth_apple_success</code></td><td>account</td><td class='n'>0.000</td><td class='n'>0.600</td><td class='n'>0.00</td><td class='n'>4.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>auth_authenticateUserV2_after_create_started</code></td><td>account</td><td class='n'>0.000</td><td class='n'>1.000</td><td class='n'>0.00</td><td class='n'>7.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>auth_authenticateUserV2_after_create_success</code></td><td>account</td><td class='n'>0.000</td><td class='n'>0.900</td><td class='n'>0.00</td><td class='n'>6.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>auth_createSocialUser_started</code></td><td>account</td><td class='n'>0.000</td><td class='n'>1.000</td><td class='n'>0.00</td><td class='n'>7.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>auth_createSocialUser_success</code></td><td>account</td><td class='n'>0.000</td><td class='n'>1.000</td><td class='n'>0.00</td><td class='n'>7.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>auth_creating_social_user</code></td><td>account</td><td class='n'>0.000</td><td class='n'>1.000</td><td class='n'>0.00</td><td class='n'>7.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>auth_getUserV2_403_new_user</code></td><td>account</td><td class='n'>0.000</td><td class='n'>1.000</td><td class='n'>0.00</td><td class='n'>7.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>auth_getUserV2_after_create_started</code></td><td>account</td><td class='n'>0.000</td><td class='n'>0.900</td><td class='n'>0.00</td><td class='n'>6.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>auth_getUserV2_after_create_success</code></td><td>account</td><td class='n'>0.000</td><td class='n'>0.900</td><td class='n'>0.00</td><td class='n'>6.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>auth_handleNewSocialUser_started</code></td><td>account</td><td class='n'>0.000</td><td class='n'>1.000</td><td class='n'>0.00</td><td class='n'>7.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>auth_initSocialUser_started</code></td><td>account</td><td class='n'>0.000</td><td class='n'>1.000</td><td class='n'>0.00</td><td class='n'>7.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>auth_initSocialUser_success</code></td><td>account</td><td class='n'>0.000</td><td class='n'>1.000</td><td class='n'>0.00</td><td class='n'>7.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>auth_social_login_complete</code></td><td>account</td><td class='n'>0.000</td><td class='n'>0.900</td><td class='n'>0.00</td><td class='n'>6.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>MemoryRecall</code></td><td>account</td><td class='n'>0.000</td><td class='n'>1.600</td><td class='n'>0.00</td><td class='n'>11.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>OnePasswordSaTokenAge</code></td><td>account</td><td class='n'>0.000</td><td class='n'>3.000</td><td class='n'>0.00</td><td class='n'>21.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>RecordingEvent</code></td><td>account</td><td class='n'>0.000</td><td class='n'>0.900</td><td class='n'>0.00</td><td class='n'>6.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>auth_apple_failed</code></td><td>account</td><td class='n'>0.000</td><td class='n'>0.400</td><td class='n'>0.00</td><td class='n'>3.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>auth_getUserV2_failed</code></td><td>account</td><td class='n'>0.000</td><td class='n'>0.100</td><td class='n'>0.00</td><td class='n'>1.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>auth_google_failed</code></td><td>account</td><td class='n'>0.000</td><td class='n'>0.100</td><td class='n'>0.00</td><td class='n'>1.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>auth_initSocialUser_failed</code></td><td>account</td><td class='n'>0.000</td><td class='n'>0</td><td class='n'>0.00</td><td class='n'>0</td><td class='muted'></td></tr>
+<tr class=''><td><code>checkEmail_failed</code></td><td>account</td><td class='n'>0.000</td><td class='n'>0</td><td class='n'>0.00</td><td class='n'>0</td><td class='muted'></td></tr>
+<tr class=''><td><code>CloudCost</code></td><td>error</td><td class='n'>0.000</td><td class='n'>0</td><td class='n'>0.00</td><td class='n'>0</td><td class='muted'>2026-08-11: Failed to execute NRQL query - No Table present to Query | 2026-08-12: Failed to execute</td></tr>
+<tr class=''><td><code>CloudCostEstimate</code></td><td>error</td><td class='n'>0.000</td><td class='n'>0</td><td class='n'>0.00</td><td class='n'>0</td><td class='muted'>2026-08-11: Failed to execute NRQL query - Start and End dates for CloudCost Estimate must be within</td></tr>
+<tr class=''><td><code>KubernetesCost</code></td><td>error</td><td class='n'>0.000</td><td class='n'>0</td><td class='n'>0.00</td><td class='n'>0</td><td class='muted'>2026-08-11: Failed to execute NRQL query - No Table present to Query | 2026-08-12: Failed to execute</td></tr>
+<tr class=''><td><code>MemoryForget</code></td><td>account</td><td class='n'>0.000</td><td class='n'>0</td><td class='n'>0.00</td><td class='n'>0</td><td class='muted'></td></tr>
+<tr class=''><td><code>OnePasswordSaTokenAgeRun</code></td><td>account</td><td class='n'>0.000</td><td class='n'>1.000</td><td class='n'>0.00</td><td class='n'>7.000</td><td class='muted'></td></tr>
+<tr class=''><td><code>PageAction</code></td><td>account</td><td class='n'>0.000</td><td class='n'>0.100</td><td class='n'>0.00</td><td class='n'>1.000</td><td class='muted'></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="tables" class="panel">
+    <h2>Top tables by size and records</h2>
+    <div class="cols">
+      <div>
+        <h3>By GB/day</h3>
+        <table>
+          <thead><tr><th>Table</th><th class="n">GB/day</th><th class="n">Share</th></tr></thead>
+          <tbody>
+            <tr><td>Log</td><td class="n">601.4</td><td class="n">45.1%<div class="bar"><span style="width:100%"></span></div></td></tr>
+            <tr><td>Metric</td><td class="n">197.9</td><td class="n">14.8%<div class="bar"><span style="width:33%"></span></div></td></tr>
+            <tr><td>K8sContainerSample</td><td class="n">119.1</td><td class="n">8.9%<div class="bar"><span style="width:20%"></span></div></td></tr>
+            <tr><td>K8sVolumeSample</td><td class="n">93.3</td><td class="n">7.0%<div class="bar"><span style="width:16%"></span></div></td></tr>
+            <tr><td>InternalK8sCompositeSample</td><td class="n">76.5</td><td class="n">5.7%<div class="bar"><span style="width:13%"></span></div></td></tr>
+            <tr><td>K8sReplicasetSample</td><td class="n">68.3</td><td class="n">5.1%<div class="bar"><span style="width:11%"></span></div></td></tr>
+            <tr><td>K8sPodSample</td><td class="n">54.7</td><td class="n">4.1%<div class="bar"><span style="width:9%"></span></div></td></tr>
+            <tr><td>Span</td><td class="n">25.8</td><td class="n">1.9%</td></tr>
+            <tr><td>StorageSample</td><td class="n">16.0</td><td class="n">1.2%</td></tr>
+            <tr><td>InfrastructureEvent</td><td class="n">12.4</td><td class="n">0.9%</td></tr>
+            <tr><td>Transaction</td><td class="n">11.3</td><td class="n">0.8%</td></tr>
+            <tr><td>K8sDeploymentSample</td><td class="n">10.9</td><td class="n">0.8%</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div>
+        <h3>By records/day</h3>
+        <table>
+          <thead><tr><th>Table</th><th class="n">Units/day</th><th class="n">GB/day</th></tr></thead>
+          <tbody>
+            <tr><td>Log</td><td class="n">465.6M</td><td class="n">601.4</td></tr>
+            <tr><td>Metric</td><td class="n">312.8M</td><td class="n">197.9</td></tr>
+            <tr><td>K8sVolumeSample</td><td class="n">70.1M</td><td class="n">93.3</td></tr>
+            <tr><td>K8sReplicasetSample</td><td class="n">59.5M</td><td class="n">68.3</td></tr>
+            <tr><td>K8sContainerSample</td><td class="n">48.8M</td><td class="n">119.1</td></tr>
+            <tr><td>K8sPodSample</td><td class="n">32.2M</td><td class="n">54.7</td></tr>
+            <tr><td>Span</td><td class="n">21.8M</td><td class="n">25.8</td></tr>
+            <tr><td>InternalK8sCompositeSample</td><td class="n">15.9M</td><td class="n">76.5</td></tr>
+            <tr><td>Transaction</td><td class="n">11.8M</td><td class="n">11.3</td></tr>
+            <tr><td>K8sDeploymentSample</td><td class="n">10.3M</td><td class="n">10.9</td></tr>
+            <tr><td>NrAiSignal</td><td class="n">5.2M</td><td class="n">2.0</td></tr>
+            <tr><td>DistributedTraceSummary</td><td class="n">4.7M</td><td class="n">5.3</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section id="solution" class="panel">
+    <h2>Solution: logs + metrics → S3</h2>
+    <div class="callout"><strong>Final setup (Codex/Cursor — recommended):</strong> Fluent Bit pre-filter → S3 + dedicated OTel/Prometheus collector → S3 → Iceberg/Parquet via Airflow/Trino-ETL → existing Trino/Superset. Budget <strong>~$2,563 expected / $3,000 ceiling</strong>/mo.
+      See tab <strong>8</strong> for why this beats Claude’s Prometheus+Thanos / NRQL-heavy variant on feasibility and efficiency.</div>
+    <pre class="flow">Fluent Bit ──► NR (filtered)
+           └──► S3 _landing/logs/  (before filters)
+Collector  ──► S3 _landing/k8s/
+CW Firehose ──► NR + AllData S3 backup
+Airflow/Trino-ETL ──► Parquet telemetry.log / telemetry.metric
+Trino → Superset (NR-like SQL)</pre>
+    <h3>Cost (steady 365d)</h3>
+    <table>
+      <thead><tr><th>Component</th><th class="n">$/mo</th></tr></thead>
+      <tbody>
+        <tr><td>Compacted S3</td><td class="n">1,441</td></tr>
+        <tr><td>7-day landing</td><td class="n">91</td></tr>
+        <tr><td>S3 PUT/MPU/lifecycle/KMS</td><td class="n">130</td></tr>
+        <tr><td>Fluent Bit + green gaps</td><td class="n">150</td></tr>
+        <tr><td>Metrics collectors ×7</td><td class="n">250</td></tr>
+        <tr><td>Trino ETL burst</td><td class="n">250</td></tr>
+        <tr><td>User Trino burst</td><td class="n">200</td></tr>
+        <tr><td>Monitoring</td><td class="n">50</td></tr>
+        <tr class="hi"><td><strong>Expected total</strong></td><td class="n"><strong>2,563</strong></td></tr>
+      </tbody>
+    </table>
+    <h3>Hidden S3 costs &amp; efficiency</h3>
+    <table>
+      <thead><tr><th>Lever</th><th>Efficient</th><th>Trap</th></tr></thead>
+      <tbody>
+        <tr><td>Object size</td><td>128–256 MiB</td><td>1 MiB → PUT spike</td></tr>
+        <tr><td>RAM batch (128Mi FB)</td><td>5 MiB</td><td>Holding full object in memory</td></tr>
+        <tr><td>Partitions</td><td>env/cluster/date/hour</td><td>Per-pod keys</td></tr>
+        <tr><td>Landing lifecycle</td><td>Expire 7–14d after compact</td><td>Double 365d copies ~+$1.3k</td></tr>
+        <tr><td>Firehose</td><td>Avoid / coalesce</td><td>5 KiB/record floor</td></tr>
+        <tr><td>NRQL pull</td><td>Reconciliation only</td><td>~65h @ 5 concurrent for 3 envs</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="future" class="panel">
+    <h2>Future: rest of New Relic data → S3</h2>
+    <table>
+      <thead><tr><th>Family</th><th class="n">~GB/day</th><th>v1?</th><th>Future path</th></tr></thead>
+      <tbody>
+        <tr class="hi"><td>Logs (+ filtered)</td><td class="n">601+</td><td><span class="tag yes">Yes</span></td><td>FB pre-filter → S3</td></tr>
+        <tr class="hi"><td>Scraped K8s/app metrics</td><td class="n">~7 TSDB</td><td><span class="tag yes">Yes</span></td><td>Dedicated collector → S3</td></tr>
+        <tr class="hi"><td>AWS CW metrics</td><td class="n">varies</td><td><span class="tag yes">Yes</span></td><td>Firehose AllData</td></tr>
+        <tr><td>K8s NR samples</td><td class="n">~400+</td><td><span class="tag maybe">Equiv.</span></td><td>Prom scrape (not NR schema)</td></tr>
+        <tr><td>NR golden Metric</td><td class="n">large</td><td><span class="tag no">No</span></td><td>Leave in NR or Streaming Export</td></tr>
+        <tr><td>Span / Transaction</td><td class="n">~37</td><td><span class="tag no">Phase 2</span></td><td>OTel dual-export → _landing/traces/</td></tr>
+        <tr><td>Browser / Mobile</td><td class="n">&lt;1</td><td><span class="tag no">Later</span></td><td>RUM dual-export or NR export</td></tr>
+        <tr><td>Exact NRDB twin</td><td class="n">all</td><td><span class="tag no">Paid</span></td><td>Data Plus Streaming + Historical</td></tr>
+      </tbody>
+    </table>
+    <div class="callout">Ship source logs+metrics first (vast data). Add APM dual-export next. Use NR-native export only for NR-only or schema-identical leftovers you will pay Data Plus for.</div>
+  </section>
+
+  <section id="compare" class="panel">
+    <h2>Claude vs Codex vs Cursor — path to S3 &amp; cost</h2>
+    <p class="muted">
+      Sources: Claude <code>output_claude/</code> (artifact), Codex
+      <code>output_codex/NEWRELIC_S3_DECISION_DASHBOARD.html</code>, Cursor this file (tabs 6–7).
+      Stack totals (steady, capacity): Claude <strong>~$2,563</strong> logs+metrics
+      (+<strong>$100</strong> NRQL third leg → <strong>~$2,663</strong>) · Codex <strong>~$2,563</strong> /
+      <strong>$3,000</strong> budget · Cursor <strong>~$2,563</strong> / <strong>$3,000</strong> ceiling.
+      Per-row $ = incremental path cost when stated; shared S3/ETL is not double-counted on every row.
+    </p>
+
+    <div class="callout">
+      <strong>Recommendation:</strong> <strong>Codex’s design is the most feasible, efficient, and optimized</strong>
+      — and Cursor’s final stack already converges on it. Claude is close on logs/cost, but weaker on the metrics path.
+    </div>
+
+    <h3>Which solution to pull data</h3>
+    <table>
+      <thead><tr><th>Criterion</th><th>Winner</th><th>Why</th></tr></thead>
+      <tbody>
+        <tr class="hi">
+          <td><strong>Feasibility</strong></td>
+          <td><span class="tag yes">Codex</span> (≈ Cursor)</td>
+          <td>Reuses live Fluent Bit, IRSA, Trino/Superset, and the <strong>existing Iceberg/Glue</strong> catalog. No dependency on broken OpenCost Prometheus.</td>
+        </tr>
+        <tr class="hi">
+          <td><strong>Efficiency</strong></td>
+          <td><span class="tag yes">Codex</span></td>
+          <td>Direct S3 (no Firehose 5 KiB trap), Iceberg ZSTD Parquet (one SQL surface), capacity budget <strong>~$2,563 / $3,000</strong>.</td>
+        </tr>
+        <tr class="hi">
+          <td><strong>Optimization</strong></td>
+          <td><span class="tag yes">Codex + Cursor phasing</span></td>
+          <td>Logs+metrics first (≈95% of GB); APM/RUM dual-export later. Skip Data Plus (~+$7k) and byte-identical NRDB as primary.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>How the three differ</h3>
+    <table>
+      <thead><tr><th>#</th><th>Signal</th><th>Comparison</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>1</td>
+          <td><strong>Logs</strong></td>
+          <td>All three agree: Fluent Bit pre-filter → S3. Tie — do this.</td>
+        </tr>
+        <tr>
+          <td>2</td>
+          <td><strong>Metrics</strong></td>
+          <td><strong>Codex wins:</strong> dedicated OTel Prometheus receivers → S3 → Iceberg. Claude’s Prometheus + Thanos is more ops, and Thanos blocks are <strong>not</strong> what Trino/Superset query today. Cursor’s “dedicated collector” is the same idea as Codex.</td>
+        </tr>
+        <tr>
+          <td>3</td>
+          <td><strong>APM / Browser / customs</strong></td>
+          <td>Claude’s <strong>~$100 NRQL third leg</strong> is a reasonable <em>bridge</em> for tiny, short-retention tables; Codex/Cursor’s <strong>dual-export</strong> is the better long-term path. Don’t use NRQL for Log/Metric.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="callout warn">
+      <strong>What to build:</strong> Ship <strong>Codex/Cursor v1</strong> — Fluent Bit → S3 (logs) + OTel scrapers → S3 (metrics) → Iceberg/Parquet → existing Trino/Superset, <strong>~$2.5–3k/mo</strong>.
+      Optionally add Claude’s small NRQL job only for Span/Transaction/customs until dual-export lands — not as the core archive.
+    </div>
+
+    <div class="callout">
+      <strong>Path/cost matrix:</strong> Fluent Bit → S3 (logs) + dedicated scrape collector → S3 (metrics) + SQL on Parquet/Iceberg.
+      Diffs in detail below: Claude prefers Prometheus+Thanos and a $100 NRQL third leg for APM/RUM; Codex prefers OTel→Iceberg and dual-export; Cursor matches Codex’s capacity budget and defers APM/RUM to phase 2.
+    </div>
+
+    <div class="scroll" style="max-height: none;">
+    <table>
+      <thead>
+        <tr>
+          <th>Table / family</th>
+          <th>Claude path to S3</th>
+          <th>Codex path to S3</th>
+          <th>Cursor path to S3</th>
+          <th class="n">Cost Claude</th>
+          <th class="n">Cost Codex</th>
+          <th class="n">Cost Cursor</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr class="hi">
+          <td><code>Log</code></td>
+          <td>Fluent Bit 2nd output <strong>pre-filter</strong> → S3 → Airflow/Trino Parquet</td>
+          <td>Fluent Bit <strong>pre-filter</strong> branch → S3 landing → <strong>Iceberg ZSTD Parquet</strong></td>
+          <td>Fluent Bit <strong>pre-filter</strong> → <code>_landing/logs/</code> → Airflow/Trino-ETL Parquet</td>
+          <td class="n">~$150 FB+greens</td>
+          <td class="n">~$150 FB+greens</td>
+          <td class="n">~$150 FB+greens</td>
+        </tr>
+        <tr class="hi">
+          <td><code>Metric</code> (scraped / prom)</td>
+          <td>Dedicated <strong>Prometheus + Thanos sidecar</strong> → S3 TSDB → compact</td>
+          <td>Dedicated <strong>OTel</strong> Prometheus receivers → batched OTLP → S3 → Iceberg</td>
+          <td>Dedicated <strong>metrics collector</strong> (OTel/Prom) → <code>_landing/k8s/</code> → Parquet</td>
+          <td class="n">~$250 collectors</td>
+          <td class="n">~$250 (7× OTel)</td>
+          <td class="n">~$250 collectors</td>
+        </tr>
+        <tr>
+          <td><code>Metric</code> (AWS CW)</td>
+          <td>Firehose <code>AllData</code> S3 backup (flip from FailedDataOnly)</td>
+          <td>Firehose <code>AllData</code> only after cost pilot (metric-update fees)</td>
+          <td>Firehose <code>AllData</code> → landing</td>
+          <td class="n">Small Firehose/S3 incr.</td>
+          <td class="n">Pilot first (can dominate)</td>
+          <td class="n">Later ticket</td>
+        </tr>
+        <tr>
+          <td><code>Metric</code> (<code>goldenMetrics</code>)</td>
+          <td><strong>Exclude</strong> (NR-computed; ~64% of Metric)</td>
+          <td><strong>Not at source</strong>; leave in NR</td>
+          <td><strong>No</strong> in v1; leave in NR or Streaming Export</td>
+          <td class="n">$0 skipped</td>
+          <td class="n">$0 source</td>
+          <td class="n">$0 v1</td>
+        </tr>
+        <tr>
+          <td><code>K8s*Sample</code> / infra samples</td>
+          <td>Via Prometheus scrape (source-<strong>equivalent</strong>, not NR schema)</td>
+          <td>OTel scrape kubelet/cAdvisor/KSM/node_exporter → Iceberg</td>
+          <td>Prom/collector scrape → S3 (<strong>equiv.</strong>, not NR twin)</td>
+          <td class="n">In ~$250 metrics</td>
+          <td class="n">In ~$250 OTel</td>
+          <td class="n">In ~$250 collectors</td>
+        </tr>
+        <tr>
+          <td><code>InfrastructureEvent</code></td>
+          <td>With K8s/metrics leg (equiv.)</td>
+          <td>OTel/K8s event path → Iceberg</td>
+          <td>Included in metrics/K8s collector story</td>
+          <td class="n">In metrics stack</td>
+          <td class="n">In metrics stack</td>
+          <td class="n">In metrics stack</td>
+        </tr>
+        <tr>
+          <td><code>Span</code> / <code>Transaction</code> / APM</td>
+          <td><strong>NRQL poller</strong> (3rd leg) <em>or</em> OTel re-instrument</td>
+          <td><strong>OTel dual-export</strong> → S3 traces; derive Txn in Trino</td>
+          <td><strong>Phase 2:</strong> OTel dual-export → <code>_landing/traces/</code></td>
+          <td class="n">~$100 NRQL (→ $2,663)</td>
+          <td class="n">In $3k if sampled</td>
+          <td class="n">Phase 2 (not in v1)</td>
+        </tr>
+        <tr>
+          <td><code>Browser*</code></td>
+          <td>NRQL 3rd leg (artifact); SDK-direct hard</td>
+          <td>Owned privacy-reviewed RUM intake → S3</td>
+          <td><strong>Later:</strong> RUM dual-export or NR export</td>
+          <td class="n">In ~$100 NRQL</td>
+          <td class="n">Later / not v1 floor</td>
+          <td class="n">Later</td>
+        </tr>
+        <tr>
+          <td><code>Mobile*</code></td>
+          <td>Same as Browser (NRQL / SDK-direct)</td>
+          <td>Owned mobile intake → S3</td>
+          <td>Later dual-export / NR export</td>
+          <td class="n">In ~$100 NRQL</td>
+          <td class="n">Later</td>
+          <td class="n">Later</td>
+        </tr>
+        <tr>
+          <td><code>Synthetic*</code></td>
+          <td>NRQL / poll remaining (tiny GB)</td>
+          <td>Dual-write from owned runners → S3</td>
+          <td>Dual-write / later (tiny)</td>
+          <td class="n">In 3rd leg / negl.</td>
+          <td class="n">Dual-write (tiny)</td>
+          <td class="n">Later / tiny</td>
+        </tr>
+        <tr>
+          <td>Custom events (<code>Auth0*</code>, <code>Github*</code>, <code>Ari*</code>, …)</td>
+          <td>NRQL poller <em>or</em> change emitters</td>
+          <td><strong>Dual-publish</strong> from producers → S3</td>
+          <td>Phase 2 dual-write from emitters</td>
+          <td class="n">In ~$100 NRQL</td>
+          <td class="n">Dual-write (tiny)</td>
+          <td class="n">Dual-write later</td>
+        </tr>
+        <tr>
+          <td>NR platform (<code>NrUsage*</code>, <code>NrAi*</code>, …)</td>
+          <td>NRQL/NerdGraph leftovers</td>
+          <td>Scheduled <strong>NRQL/NerdGraph</strong> → JSON → Iceberg</td>
+          <td>NRQL reconcile / Streaming only if needed</td>
+          <td class="n">In ~$100 / reconcile</td>
+          <td class="n">Small daily jobs</td>
+          <td class="n">Reconcile only v1</td>
+        </tr>
+        <tr>
+          <td>Exact NRDB twin (all)</td>
+          <td>Rejected as primary (<strong>Data Plus</strong> ~+$7k)</td>
+          <td>Rejected (<strong>~$7,025</strong>/mo Data Plus uplift)</td>
+          <td>Rejected as primary (Data Plus / Streaming)</td>
+          <td class="n">~$7.8k+/mo alt</td>
+          <td class="n">~$7k+ uplift alone</td>
+          <td class="n">~$7k+ uplift</td>
+        </tr>
+      </tbody>
+    </table>
+    </div>
+
+    <h3>Shared compaction / storage (all three — not per-table)</h3>
+    <table>
+      <thead><tr><th>Component</th><th class="n">$/mo</th></tr></thead>
+      <tbody>
+        <tr><td>Compacted S3</td><td class="n">~1,441</td></tr>
+        <tr><td>Landing copy</td><td class="n">~91</td></tr>
+        <tr><td>PUT / KMS / catalog</td><td class="n">~130</td></tr>
+        <tr><td>Trino ETL burst</td><td class="n">~250</td></tr>
+        <tr><td>User Trino query headroom</td><td class="n">~200</td></tr>
+        <tr><td>Monitoring</td><td class="n">~50</td></tr>
+        <tr class="hi"><td><strong>Shared subtotal</strong></td><td class="n"><strong>~2,162</strong></td></tr>
+        <tr><td>+ FB + metrics collectors (above)</td><td class="n">~400</td></tr>
+        <tr class="hi"><td><strong>Expected stack</strong></td><td class="n"><strong>~2,563</strong></td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <footer>Shareable artifact · live cluster audit 2026-08-18 · open locally or host statically</footer>
+</div>
+<script>
+  document.querySelectorAll('.tab').forEach(tab => {
+    tab.addEventListener('click', () => {
+      document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+      document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+      tab.classList.add('active');
+      document.getElementById(tab.dataset.tab).classList.add('active');
+    });
+  });
+  const filter = document.getElementById('tblFilter');
+  const scope = document.getElementById('tblScope');
+  const count = document.getElementById('tblCount');
+  function applyFilter() {
+    const q = (filter.value || '').toLowerCase();
+    const sc = scope.value;
+    let shown = 0;
+    document.querySelectorAll('#allTbl tbody tr').forEach(tr => {
+      const name = tr.cells[0].innerText.toLowerCase();
+      const scp = tr.cells[1].innerText.toLowerCase();
+      const gb = parseFloat(tr.cells[2].innerText.replace(/,/g,'')) || 0;
+      const rows = tr.cells[3].innerText;
+      let ok = !q || name.includes(q);
+      if (ok && sc === 'nonzero') ok = gb > 0 || (rows !== '0' && rows !== '');
+      else if (ok && sc !== 'all') ok = scp === sc;
+      tr.style.display = ok ? '' : 'none';
+      if (ok) shown++;
+    });
+    count.textContent = shown + ' shown';
+  }
+  if (filter) { filter.addEventListener('input', applyFilter); scope.addEventListener('change', applyFilter); applyFilter(); }
+</script>
+</body>
+</html>
